@@ -2,7 +2,6 @@ class Popup {
   constructor() {
     this.data = [];
     this.tabId = null;
-    this.running = false;
     this.webScanData = null;
     this.init();
   }
@@ -16,7 +15,6 @@ class Popup {
     this.testConnection();
   }
 
-  /* ---- Tab switching ---- */
   bindTabs() {
     document.querySelectorAll('.tab-btn').forEach(b => {
       b.addEventListener('click', () => {
@@ -28,253 +26,295 @@ class Popup {
     });
   }
 
-  /* ---- Detect current tab ---- */
   async detectTab() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     this.tabId = tab.id;
   }
 
-  /* ---- Test content script connection ---- */
   testConnection() {
     if (!this.tabId) return;
     chrome.tabs.sendMessage(this.tabId, { action: 'PING' }, resp => {
-      const bar = document.getElementById('connection-bar');
-      const txt = document.getElementById('connection-text');
+      const bar = document.getElementById('conn-bar');
+      const txt = document.getElementById('conn-text');
       if (chrome.runtime.lastError || !resp) {
-        bar.className = 'status-bar status-disconnected';
-        txt.textContent = 'Content script not connected. Try refreshing Maps page.';
-        this.log('❌ Content script not connected', 'err');
+        bar.className = 'status-bar status-off';
+        txt.textContent = 'Not connected. Refresh Maps page or click Reconnect.';
+        this.log('❌ Not connected', 'err');
       } else {
-        bar.className = 'status-bar status-connected';
-        txt.textContent = `Connected — ${resp.resultCount || 0} results found on page`;
-        this.log(`✅ Connected. Found ${resp.resultCount} result items.`, 'ok');
+        bar.className = 'status-bar status-on';
+        txt.textContent = `Connected — ${resp.count || 0} results on page`;
+        this.log(`✅ Connected. ${resp.count} results found.`, 'ok');
       }
     });
   }
 
-  /* ---- Buttons ---- */
   bindButtons() {
     document.getElementById('btn-start').onclick = () => this.start();
     document.getElementById('btn-pause').onclick = () => this.pause();
     document.getElementById('btn-stop').onclick = () => this.stop();
-    document.getElementById('btn-continue').onclick = () => this.continueNext();
+    document.getElementById('btn-continue').onclick = () => this.cont();
     document.getElementById('btn-finish').onclick = () => this.finish();
-    document.getElementById('btn-download').onclick = () => this.downloadCSV();
-    document.getElementById('btn-clear').onclick = () => this.clearData();
-    document.getElementById('btn-reconnect').onclick = () => {
-      this.injectContentScript();
-    };
-    document.getElementById('btn-scan-web').onclick = () => this.scanWebsite();
-    document.getElementById('btn-export-web').onclick = () => this.exportWebsite();
+    document.getElementById('btn-dl').onclick = () => this.downloadCSV();
+    document.getElementById('btn-clear').onclick = () => this.clearAll();
+    document.getElementById('btn-reconnect').onclick = () => this.inject();
+    document.getElementById('btn-scanweb').onclick = () => this.scanWeb();
+    document.getElementById('btn-exportweb').onclick = () => this.exportWeb();
+
+    // WhatsApp verify disclaimer toggle
+    document.getElementById('opt-wa-verify').addEventListener('change', (e) => {
+      document.getElementById('wa-disclaimer').style.display = e.target.checked ? '' : 'none';
+      if (!e.target.checked) {
+        document.getElementById('opt-wa-accept').checked = false;
+      }
+    });
   }
 
-  /* ---- Inject content script manually ---- */
-  async injectContentScript() {
+  async inject() {
     try {
-      await chrome.scripting.executeScript({
-        target: { tabId: this.tabId },
-        files: ['content.js']
-      });
-      await chrome.scripting.insertCSS({
-        target: { tabId: this.tabId },
-        files: ['overlay.css']
-      });
-      this.log('📦 Content script injected manually', 'info');
+      await chrome.scripting.executeScript({ target: { tabId: this.tabId }, files: ['content.js'] });
+      await chrome.scripting.insertCSS({ target: { tabId: this.tabId }, files: ['overlay.css'] });
+      this.log('📦 Injected', 'info');
       setTimeout(() => this.testConnection(), 1000);
     } catch (e) {
-      this.log(`Injection failed: ${e.message}`, 'err');
+      this.log(`Inject failed: ${e.message}`, 'err');
     }
   }
 
-  /* ---- Get config ---- */
   getConfig() {
-    const fields = Array.from(document.querySelectorAll('input[name="field"]:checked')).map(c => c.value);
+    const fields = Array.from(document.querySelectorAll('input[name="f"]:checked')).map(c => c.value);
+    const waVerify = document.getElementById('opt-wa-verify').checked &&
+                     document.getElementById('opt-wa-accept').checked;
     return {
       fields,
-      scanWebsite: document.getElementById('opt-scan-web').checked,
+      scanWebsite: document.getElementById('opt-scanweb').checked,
+      waVerify,
       delay: parseInt(document.getElementById('crawl-delay').value) || 2500,
       batchSize: 100,
       startIndex: this.data.length
     };
   }
 
-  /* ---- Start ---- */
   start() {
     const cfg = this.getConfig();
-    this.running = true;
+    if (cfg.waVerify) {
+      if (!confirm(
+        'WhatsApp Web Verification is ENABLED.\n\n' +
+        '⚠️ This may get your WhatsApp account temporarily restricted.\n' +
+        '⚠️ Make sure you are logged into WhatsApp Web.\n\n' +
+        'Continue?'
+      )) return;
+    }
 
     document.getElementById('btn-start').disabled = true;
     document.getElementById('btn-pause').disabled = false;
     document.getElementById('btn-stop').disabled = false;
-    document.getElementById('progress-section').style.display = '';
-    document.getElementById('batch-prompt').style.display = 'none';
-
+    document.getElementById('progress-sec').style.display = '';
+    document.getElementById('batch-sec').style.display = 'none';
     this.log('🚀 Starting crawler...', 'ok');
 
     chrome.tabs.sendMessage(this.tabId, { action: 'START_CRAWL', config: cfg }, resp => {
       if (chrome.runtime.lastError) {
-        this.log('❌ Failed to reach content script. Injecting...', 'err');
-        this.injectContentScript().then(() => {
+        this.log('❌ Cannot reach content script. Injecting...', 'err');
+        this.inject().then(() => {
           setTimeout(() => {
             chrome.tabs.sendMessage(this.tabId, { action: 'START_CRAWL', config: cfg });
           }, 1500);
         });
-      } else {
-        this.log(`Content script acknowledged: ${JSON.stringify(resp)}`, 'info');
       }
     });
   }
 
-  /* ---- Pause ---- */
   pause() {
     chrome.tabs.sendMessage(this.tabId, { action: 'TOGGLE_PAUSE' }, resp => {
-      if (resp && resp.paused !== undefined) {
-        const btn = document.getElementById('btn-pause');
-        btn.textContent = resp.paused ? '▶ Resume' : '⏸ Pause';
+      if (resp?.paused !== undefined) {
+        document.getElementById('btn-pause').textContent = resp.paused ? '▶ Resume' : '⏸ Pause';
         this.log(resp.paused ? '⏸ Paused' : '▶ Resumed', 'warn');
       }
     });
   }
 
-  /* ---- Stop ---- */
   stop() {
-    this.running = false;
     chrome.tabs.sendMessage(this.tabId, { action: 'STOP_CRAWL' });
-    document.getElementById('btn-start').disabled = false;
-    document.getElementById('btn-pause').disabled = true;
-    document.getElementById('btn-stop').disabled = true;
+    this.resetButtons();
     this.log('⏹ Stopped', 'warn');
-    if (this.data.length > 0) this.downloadCSV();
+    if (this.data.length) this.downloadCSV();
   }
 
-  /* ---- Continue ---- */
-  continueNext() {
-    document.getElementById('batch-prompt').style.display = 'none';
-    document.getElementById('progress-section').style.display = '';
-    const cfg = this.getConfig();
-    chrome.tabs.sendMessage(this.tabId, { action: 'START_CRAWL', config: cfg });
+  cont() {
+    document.getElementById('batch-sec').style.display = 'none';
+    document.getElementById('progress-sec').style.display = '';
+    chrome.tabs.sendMessage(this.tabId, { action: 'START_CRAWL', config: this.getConfig() });
     this.log('➡ Continuing next batch...', 'ok');
   }
 
-  /* ---- Finish ---- */
   finish() {
-    this.running = false;
     chrome.tabs.sendMessage(this.tabId, { action: 'STOP_CRAWL' });
-    document.getElementById('batch-prompt').style.display = 'none';
-    document.getElementById('btn-start').disabled = false;
-    document.getElementById('btn-pause').disabled = true;
-    document.getElementById('btn-stop').disabled = true;
+    document.getElementById('batch-sec').style.display = 'none';
+    this.resetButtons();
     this.downloadCSV();
   }
 
-  /* ---- Listen for messages from content script ---- */
+  resetButtons() {
+    document.getElementById('btn-start').disabled = false;
+    document.getElementById('btn-pause').disabled = true;
+    document.getElementById('btn-stop').disabled = true;
+  }
+
   listenMessages() {
-    chrome.runtime.onMessage.addListener((msg, sender) => {
+    chrome.runtime.onMessage.addListener((msg) => {
       switch (msg.type) {
-        case 'PROGRESS':
-          this.updateProgress(msg);
-          break;
-        case 'RESULT':
-          this.addResult(msg.data);
-          break;
-        case 'BATCH_DONE':
-          this.onBatchDone();
-          break;
-        case 'FINISHED':
-          this.onFinished();
-          break;
-        case 'LOG':
-          this.log(msg.text, msg.level || '');
-          break;
+        case 'PROGRESS': this.onProgress(msg); break;
+        case 'RESULT': this.onResult(msg.data); break;
+        case 'BATCH_DONE': this.onBatchDone(); break;
+        case 'FINISHED': this.onFinished(); break;
+        case 'LOG': this.log(msg.text, msg.level || ''); break;
         case 'NO_WHATSAPP':
-          this.log(`⚠ No WhatsApp: ${msg.name} — website: ${msg.website || 'none'}`, 'warn');
+          this.log(`⚠ No WhatsApp: ${msg.name} | Phone: ${msg.phone || 'N/A'}`, 'warn');
           break;
-        case 'WEB_SCAN_RESULT':
-          this.showWebResult(msg.data);
-          break;
+        case 'WEB_SCAN_RESULT': this.showWebResult(msg.data); break;
       }
     });
   }
 
-  /* ---- Progress ---- */
-  updateProgress(msg) {
-    const pct = Math.round((msg.current / msg.total) * 100);
-    document.getElementById('pbar').style.width = pct + '%';
+  onProgress(msg) {
+    const pct = msg.total > 0 ? Math.round((msg.current / msg.total) * 100) : 0;
+    document.getElementById('pfill').style.width = pct + '%';
     document.getElementById('pcount').textContent = `${msg.current} / ${msg.total}`;
     document.getElementById('ppct').textContent = pct + '%';
-    document.getElementById('pcurrent').textContent = `📍 ${msg.name || '...'}`;
+    document.getElementById('pcur').textContent = `📍 ${msg.name || '...'}`;
   }
 
-  /* ---- Add result ---- */
-  addResult(biz) {
+  onResult(biz) {
     this.data.push(biz);
     chrome.storage.local.set({ crawledData: this.data });
+    this.updateBadge();
     this.updateTable();
   }
 
-  /* ---- Batch done ---- */
   onBatchDone() {
-    document.getElementById('progress-section').style.display = 'none';
-    document.getElementById('batch-prompt').style.display = '';
+    document.getElementById('progress-sec').style.display = 'none';
+    document.getElementById('batch-sec').style.display = '';
     document.getElementById('batch-msg').textContent =
       `${this.data.length} businesses collected so far. Continue?`;
     this.updateTable();
   }
 
-  /* ---- Finished ---- */
   onFinished() {
-    this.running = false;
-    document.getElementById('btn-start').disabled = false;
-    document.getElementById('btn-pause').disabled = true;
-    document.getElementById('btn-stop').disabled = true;
-    document.getElementById('progress-section').style.display = 'none';
-    this.log('✅ Crawling finished!', 'ok');
+    this.resetButtons();
+    document.getElementById('progress-sec').style.display = 'none';
+    this.log('✅ Crawling complete!', 'ok');
     this.updateTable();
   }
 
-  /* ---- Update data table ---- */
+  updateBadge() {
+    document.getElementById('count-badge').textContent = this.data.length;
+    document.getElementById('total-rec').textContent = this.data.length + ' records';
+  }
+
   updateTable() {
     if (!this.data.length) return;
-    document.getElementById('total-records').textContent = this.data.length + ' records';
+    this.updateBadge();
 
-    const keys = [...new Set(this.data.flatMap(r => Object.keys(r)))];
-    const thead = document.getElementById('dthead');
-    thead.innerHTML = keys.map(k => `<th>${k}</th>`).join('');
+    // Ordered columns for display
+    const colOrder = [
+      'businessName','category','phone','email','whatsapp','website',
+      'address','rating','reviews','facebook','instagram','linkedin',
+      'twitter','youtube','hours','whatsappVerified'
+    ];
 
-    const tbody = document.getElementById('dtbody');
+    const allKeys = new Set();
+    this.data.forEach(r => Object.keys(r).forEach(k => allKeys.add(k)));
+    const cols = colOrder.filter(c => allKeys.has(c));
+    // Add any extra columns not in our order
+    allKeys.forEach(k => { if (!cols.includes(k)) cols.push(k); });
+
+    const labels = {
+      businessName:'Name', category:'Category', phone:'Phone', email:'Email',
+      whatsapp:'WhatsApp', website:'Website', address:'Address', rating:'Rating',
+      reviews:'Reviews', facebook:'Facebook', instagram:'Instagram',
+      linkedin:'LinkedIn', twitter:'Twitter/X', youtube:'YouTube',
+      hours:'Hours', whatsappVerified:'WA Verified'
+    };
+
+    document.getElementById('dth').innerHTML = cols.map(k =>
+      `<th>${labels[k] || k}</th>`
+    ).join('');
+
     const rows = this.data.slice(-30);
-    tbody.innerHTML = rows.map(r =>
-      '<tr>' + keys.map(k => `<td title="${(r[k]||'').toString().replace(/"/g,'&quot;')}">${r[k] || '—'}</td>`).join('') + '</tr>'
+    document.getElementById('dtb').innerHTML = rows.map(r =>
+      '<tr>' + cols.map(k => {
+        const v = (r[k] || '—').toString();
+        let cls = '';
+        if (k === 'whatsapp' && v === 'NOT FOUND') cls = ' class="col-err"';
+        if (k === 'whatsappVerified' && v === 'YES') cls = ' class="col-ok"';
+        return `<td${cls} title="${v.replace(/"/g,'&quot;')}">${v}</td>`;
+      }).join('') + '</tr>'
     ).join('');
   }
 
-  /* ---- Download CSV ---- */
+  /* ---- CSV Download with phone number fix ---- */
   downloadCSV() {
-    if (!this.data.length) { alert('No data'); return; }
-    const keys = [...new Set(this.data.flatMap(r => Object.keys(r)))];
-    let csv = '\uFEFF' + keys.map(k => `"${k}"`).join(',') + '\n';
+    if (!this.data.length) { alert('No data to download.'); return; }
+
+    const colOrder = [
+      'businessName','category','phone','email','whatsapp','website',
+      'address','rating','reviews','facebook','instagram','linkedin',
+      'twitter','youtube','hours','whatsappVerified'
+    ];
+    const allKeys = new Set();
+    this.data.forEach(r => Object.keys(r).forEach(k => allKeys.add(k)));
+    const cols = colOrder.filter(c => allKeys.has(c));
+    allKeys.forEach(k => { if (!cols.includes(k)) cols.push(k); });
+
+    const labels = {
+      businessName:'Business Name', category:'Category/Type', phone:'Phone',
+      email:'Email', whatsapp:'WhatsApp', website:'Website', address:'Address',
+      rating:'Rating', reviews:'Reviews', facebook:'Facebook', instagram:'Instagram',
+      linkedin:'LinkedIn', twitter:'Twitter/X', youtube:'YouTube',
+      hours:'Business Hours', whatsappVerified:'WA Verified'
+    };
+
+    // Phone-type columns that need text protection in Excel
+    const phoneColumns = ['phone', 'whatsapp'];
+
+    // BOM for UTF-8
+    let csv = '\uFEFF';
+
+    // Header
+    csv += cols.map(k => `"${labels[k] || k}"`).join(',') + '\n';
+
+    // Rows
     this.data.forEach(r => {
-      csv += keys.map(k => `"${(r[k]||'').toString().replace(/"/g,'""')}"`).join(',') + '\n';
+      csv += cols.map(k => {
+        let val = (r[k] || '').toString().replace(/"/g, '""');
+
+        // FIX: Prevent Excel from converting phone numbers to scientific notation
+        // Wrap in ="value" formula so Excel treats it as text
+        if (phoneColumns.includes(k) && val && val !== 'NOT FOUND' && /\d{8,}/.test(val)) {
+          return `"=""${val}"""`;
+        }
+
+        return `"${val}"`;
+      }).join(',') + '\n';
     });
+
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const ts = new Date().toISOString().slice(0, 16).replace(/[:.]/g, '-');
     chrome.downloads.download({ url, filename: `business-data-${ts}.csv`, saveAs: true });
-    this.log(`📥 CSV: ${this.data.length} records`, 'ok');
+    this.log(`📥 CSV downloaded: ${this.data.length} records`, 'ok');
   }
 
-  /* ---- Clear ---- */
-  clearData() {
-    if (!confirm('Clear all collected data?')) return;
+  clearAll() {
+    if (!confirm('Delete all collected data?')) return;
     this.data = [];
     chrome.storage.local.remove('crawledData');
-    document.getElementById('dtbody').innerHTML = '';
-    document.getElementById('dthead').innerHTML = '';
-    document.getElementById('total-records').textContent = '0 records';
-    this.log('🗑 Data cleared', 'warn');
+    document.getElementById('dtb').innerHTML = '';
+    document.getElementById('dth').innerHTML = '';
+    this.updateBadge();
+    this.log('🗑 All data cleared', 'warn');
   }
 
-  /* ---- Load stored ---- */
   async loadStored() {
     const r = await chrome.storage.local.get('crawledData');
     if (r.crawledData?.length) {
@@ -284,59 +324,57 @@ class Popup {
     }
   }
 
-  /* ---- Website scanning ---- */
-  async scanWebsite() {
-    document.getElementById('btn-scan-web').textContent = '⏳ Scanning...';
-    document.getElementById('btn-scan-web').disabled = true;
-
+  /* ---- Website scanner ---- */
+  async scanWeb() {
+    document.getElementById('btn-scanweb').textContent = '⏳ Scanning...';
+    document.getElementById('btn-scanweb').disabled = true;
     try {
-      await chrome.scripting.executeScript({
-        target: { tabId: this.tabId },
-        files: ['website-scanner.js']
-      });
-    } catch (e) { /* might already be injected */ }
-
+      await chrome.scripting.executeScript({ target: { tabId: this.tabId }, files: ['website-scanner.js'] });
+    } catch (e) {}
     setTimeout(() => {
       chrome.tabs.sendMessage(this.tabId, { action: 'SCAN_WEBSITE' });
     }, 800);
   }
 
   showWebResult(data) {
-    document.getElementById('btn-scan-web').textContent = '🔍 Scan This Website';
-    document.getElementById('btn-scan-web').disabled = false;
-    document.getElementById('web-results').style.display = '';
+    document.getElementById('btn-scanweb').textContent = '🔍 Scan This Website';
+    document.getElementById('btn-scanweb').disabled = false;
+    document.getElementById('wresults').style.display = '';
     this.webScanData = data;
 
-    const grid = document.getElementById('web-data');
     const items = [
       ['Emails', data.emails], ['Phones', data.phones], ['WhatsApp', data.whatsapp],
       ['Facebook', data.facebook], ['Instagram', data.instagram],
       ['LinkedIn', data.linkedin], ['Twitter', data.twitter], ['YouTube', data.youtube]
     ];
-    grid.innerHTML = items.map(([label, arr]) =>
-      `<div class="web-item"><span class="wlabel">${label}</span><span class="wval">${arr?.length ? arr.join(', ') : 'Not found'}</span></div>`
+    let html = '';
+    if (!data.whatsapp?.length) html += `<div class="wa-alert">⚠️ No WhatsApp number found on this website.</div>`;
+    html += items.map(([l, a]) =>
+      `<div class="witem"><span class="wl">${l}</span><span class="wv">${a?.length ? a.join(', ') : 'Not found'}</span></div>`
     ).join('');
-
-    if (!data.whatsapp?.length) {
-      grid.innerHTML = `<div class="wa-alert">⚠️ No WhatsApp number found on this website.</div>` + grid.innerHTML;
-    }
+    document.getElementById('wdata').innerHTML = html;
   }
 
-  exportWebsite() {
+  exportWeb() {
     if (!this.webScanData) return;
     const d = this.webScanData;
-    const row = { emails: d.emails?.join(';')||'', phones: d.phones?.join(';')||'', whatsapp: d.whatsapp?.join(';')||'', facebook: d.facebook?.join(';')||'', instagram: d.instagram?.join(';')||'', linkedin: d.linkedin?.join(';')||'', twitter: d.twitter?.join(';')||'', youtube: d.youtube?.join(';')||'' };
-    let csv = '\uFEFF' + Object.keys(row).map(k=>`"${k}"`).join(',')+'\n' + Object.values(row).map(v=>`"${v}"`).join(',')+'\n';
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    chrome.downloads.download({ url: URL.createObjectURL(blob), filename: `website-scan-${Date.now()}.csv`, saveAs: true });
+    const row = {
+      emails: d.emails?.join('; ')||'', phones: d.phones?.join('; ')||'',
+      whatsapp: d.whatsapp?.join('; ')||'', facebook: d.facebook?.join('; ')||'',
+      instagram: d.instagram?.join('; ')||'', linkedin: d.linkedin?.join('; ')||'',
+      twitter: d.twitter?.join('; ')||'', youtube: d.youtube?.join('; ')||''
+    };
+    let csv = '\uFEFF' + Object.keys(row).map(k=>`"${k}"`).join(',')+'\n'
+      + Object.values(row).map(v=>`"${v}"`).join(',')+'\n';
+    const blob = new Blob([csv], { type:'text/csv;charset=utf-8;' });
+    chrome.downloads.download({ url:URL.createObjectURL(blob), filename:`website-scan-${Date.now()}.csv`, saveAs:true });
   }
 
-  /* ---- Log ---- */
   log(msg, type = '') {
     const box = document.getElementById('log');
     if (!box) return;
     const d = document.createElement('div');
-    d.className = 'log-e ' + type;
+    d.className = 'le ' + type;
     d.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
     box.appendChild(d);
     box.scrollTop = box.scrollHeight;

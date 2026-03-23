@@ -164,4 +164,158 @@
   </div>
   <script src="popup.js"></script>
 </body>
+</html><!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Maps Business Crawler Pro</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="logo">
+        <span class="logo-icon">📍</span>
+        <h1>Business Crawler Pro</h1>
+      </div>
+      <span class="version">v3.0</span>
+    </header>
+
+    <div id="conn-bar" class="status-bar status-off">
+      <span class="dot"></span>
+      <span id="conn-text">Checking...</span>
+      <button id="btn-reconnect" class="btn-tiny">Reconnect</button>
+    </div>
+
+    <div class="tab-nav">
+      <button class="tab-btn active" data-tab="maps-tab">📍 Google Maps</button>
+      <button class="tab-btn" data-tab="web-tab">🌐 Website</button>
+      <button class="tab-btn" data-tab="data-tab">📊 Data (<span id="count-badge">0</span>)</button>
+    </div>
+
+    <!-- ========== MAPS TAB ========== -->
+    <div id="maps-tab" class="tab-content active">
+
+      <div class="section">
+        <h2 class="stitle"><span class="snum">1</span> Select Fields</h2>
+        <div class="fgrid">
+          <label class="fchk"><input type="checkbox" name="f" value="businessName" checked disabled><span class="cm"></span>Business Name<span class="tag req">Required</span></label>
+          <label class="fchk"><input type="checkbox" name="f" value="category" checked><span class="cm"></span>Category / Type</label>
+          <label class="fchk"><input type="checkbox" name="f" value="phone" checked><span class="cm"></span>Phone Number</label>
+          <label class="fchk"><input type="checkbox" name="f" value="email" checked><span class="cm"></span>Email 🔥</label>
+          <label class="fchk"><input type="checkbox" name="f" value="whatsapp" checked><span class="cm"></span>WhatsApp 🔥</label>
+          <label class="fchk"><input type="checkbox" name="f" value="website" checked><span class="cm"></span>Website</label>
+          <label class="fchk"><input type="checkbox" name="f" value="address" checked><span class="cm"></span>Address</label>
+          <label class="fchk"><input type="checkbox" name="f" value="rating" checked><span class="cm"></span>Rating & Reviews</label>
+          <label class="fchk"><input type="checkbox" name="f" value="socialMedia" checked><span class="cm"></span>Social Media</label>
+          <label class="fchk"><input type="checkbox" name="f" value="hours"><span class="cm"></span>Business Hours</label>
+        </div>
+
+        <div class="opts">
+          <label class="fchk"><input type="checkbox" id="opt-scanweb" checked><span class="cm"></span>Auto-scan websites for Email/WhatsApp/Social</label>
+
+          <!-- WhatsApp Web Verification Option -->
+          <div class="wa-verify-opt">
+            <label class="fchk">
+              <input type="checkbox" id="opt-wa-verify">
+              <span class="cm"></span>
+              <span>🔍 Real-time WhatsApp verification via WhatsApp Web</span>
+            </label>
+            <div id="wa-disclaimer" class="disclaimer" style="display:none">
+              <p>⚠️ <strong>DISCLAIMER — READ BEFORE ENABLING:</strong></p>
+              <ul>
+                <li>You MUST be logged into <a href="https://web.whatsapp.com" target="_blank">WhatsApp Web</a> in this browser</li>
+                <li>This opens hidden tabs to check each number via web.whatsapp.com</li>
+                <li>WhatsApp may <strong>temporarily restrict or ban</strong> your account for automated lookups</li>
+                <li>Recommended: Max <strong>30 verifications per session</strong></li>
+                <li>Use a <strong>secondary WhatsApp number</strong> if possible</li>
+                <li>Each verification adds ~8 seconds per business</li>
+                <li>You use this feature <strong>at your own risk</strong></li>
+              </ul>
+              <label class="fchk" style="margin-top:6px;color:#f0883e">
+                <input type="checkbox" id="opt-wa-accept">
+                <span class="cm"></span>
+                I understand and accept the risks
+              </label>
+            </div>
+          </div>
+
+          <div class="delay-row">
+            <label>Delay between businesses (ms):</label>
+            <input type="number" id="crawl-delay" value="2500" min="1500" max="10000" step="500">
+          </div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2 class="stitle"><span class="snum">2</span> Start Crawling</h2>
+        <p class="hint">Search a business niche on Google Maps first (e.g. "restaurants in Dubai"), then click Start.</p>
+        <div class="btnrow">
+          <button id="btn-start" class="btn btn-primary btn-lg">▶ Start Crawling</button>
+          <button id="btn-pause" class="btn btn-warning" disabled>⏸ Pause</button>
+          <button id="btn-stop" class="btn btn-danger" disabled>⏹ Stop & Export</button>
+        </div>
+      </div>
+
+      <div id="progress-sec" class="section" style="display:none">
+        <h2 class="stitle">Progress</h2>
+        <div class="pbar"><div id="pfill" class="pfill"></div></div>
+        <div class="pstats">
+          <span id="pcount">0 / 100</span>
+          <span id="ppct">0%</span>
+        </div>
+        <div id="pcur" class="pcurrent">Preparing...</div>
+        <div id="log" class="logbox"></div>
+      </div>
+
+      <div id="batch-sec" class="section" style="display:none">
+        <div class="batch-ctr">
+          <div class="batch-ico">✅</div>
+          <h3>Batch Complete!</h3>
+          <p id="batch-msg">100 businesses collected.</p>
+          <div class="btnrow ctr">
+            <button id="btn-continue" class="btn btn-primary">Continue Next 100</button>
+            <button id="btn-finish" class="btn btn-success">Download CSV & Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== WEBSITE TAB ========== -->
+    <div id="web-tab" class="tab-content">
+      <div class="section">
+        <h2 class="stitle">Website Scanner</h2>
+        <p class="hint">Navigate to any website, then click Scan to extract contacts.</p>
+        <button id="btn-scanweb" class="btn btn-primary btn-lg">🔍 Scan This Website</button>
+        <div id="wresults" style="display:none">
+          <div id="wdata" class="wdata-list"></div>
+          <button id="btn-exportweb" class="btn btn-success" style="margin-top:10px">📥 Download CSV</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== DATA TAB ========== -->
+    <div id="data-tab" class="tab-content">
+      <div class="section">
+        <div class="data-hdr">
+          <h2 class="stitle">Collected Data</h2>
+          <span id="total-rec" class="rec-badge">0 records</span>
+        </div>
+        <div class="btnrow">
+          <button id="btn-dl" class="btn btn-success">📥 Download CSV</button>
+          <button id="btn-clear" class="btn btn-danger btn-sm">🗑 Clear All</button>
+        </div>
+        <div class="tblwrap">
+          <table id="dtbl">
+            <thead><tr id="dth"></tr></thead>
+            <tbody id="dtb"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <footer class="footer">Maps Business Crawler Pro v3.0 — Use responsibly</footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
 </html>
