@@ -13,6 +13,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     verifyWhatsApp(msg.phone).then(r => sendResponse(r)).catch(e => sendResponse({ verified: false, reason: e.message }));
     return true;
   }
+
+  if (msg.type === 'OPEN_BUSINESS_TAB') {
+    openBusinessTab(msg.url, msg.config).then(r => sendResponse(r)).catch(e => sendResponse({ error: e.message }));
+    return true;
+  }
 });
 
 async function fetchURL(url) {
@@ -112,3 +117,99 @@ async function verifyWhatsApp(phone) {
 chrome.runtime.onInstalled.addListener(() => {
   console.log('Maps Business Crawler Pro v3 installed');
 });
+
+/* =============== OPEN BUSINESS IN HIDDEN TAB =============== */
+async function openBusinessTab(businessUrl, config) {
+  return new Promise((resolve) => {
+    // Create hidden tab with the business URL
+    chrome.tabs.create({ url: businessUrl, active: false }, async (tab) => {
+      if (!tab) {
+        resolve({ error: 'Failed to create tab' });
+        return;
+      }
+
+      const tabId = tab.id;
+      let resolved = false;
+
+      // Wait max 15 seconds for page to load and extraction to complete
+      const timeout = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          chrome.tabs.remove(tabId).catch(() => {});
+          resolve({ error: 'timeout', data: null });
+        }
+      }, 15000);
+
+      // Wait for tab to load then extract data
+      setTimeout(() => {
+        if (resolved) return;
+
+        chrome.scripting.executeScript({
+          target: { tabId },
+          func: (extractConfig) => {
+            // Run extraction logic in the hidden tab
+            const data = {};
+
+            // Extract business name
+            for (const sel of ['h1', 'h2', '[role="heading"] h1', '[data-text]']) {
+              const el = document.querySelector(sel);
+              if (el) {
+                const t = el.textContent.trim();
+                if (t && t.length > 2 && t.length < 100) {
+                  data.businessName = t;
+                  break;
+                }
+              }
+            }
+
+            // Extract phone (simplified)
+            const telLinks = document.querySelectorAll('a[href^="tel:"]');
+            if (telLinks.length > 0) {
+              data.phone = telLinks[0].href.replace('tel:', '').trim();
+            }
+
+            // Extract address (simplified)
+            const addresses = document.querySelectorAll('[data-item-id*="address"]');
+            if (addresses.length > 0) {
+              data.address = addresses[0].textContent.trim();
+            }
+
+            // Extract website
+            const links = document.querySelectorAll('a[href]');
+            for (const link of links) {
+              const href = link.href;
+              if (href && !href.includes('google.com') && !href.includes('maps') && !href.includes('tel:') && !href.includes('mailto:')) {
+                if (!data.website) {
+                  data.website = href;
+                  break;
+                }
+              }
+            }
+
+            return data;
+          },
+          args: [config]
+        }).then(results => {
+          if (resolved) return;
+          resolved = true;
+
+          clearTimeout(timeout);
+          const extractedData = results?.[0]?.result || {};
+
+          // Close the tab
+          chrome.tabs.remove(tabId).catch(() => {});
+
+          // Return the extracted data
+          resolve({ data: extractedData, url: businessUrl });
+        }).catch(() => {
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timeout);
+            chrome.tabs.remove(tabId).catch(() => {});
+            resolve({ error: 'extraction_failed', data: null });
+          }
+        });
+      }, 3000); // Wait 3 seconds for page to fully load before extracting
+    });
+  });
+}

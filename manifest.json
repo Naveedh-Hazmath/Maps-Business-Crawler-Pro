@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Maps Business Crawler Pro",
-  "version": "3.0.0",
+  "version": "3.0.5",
   "description": "Crawl business details from Google Maps with WhatsApp detection. Export to CSV.",
   "permissions": [
     "activeTab",
